@@ -70,6 +70,11 @@ export const FAQS = [
       "For any unpaid invoice, click the reminder button and the AI writes a polite, ready-to-send email using your real invoice and business details. Copy it and send it from your own inbox.",
   },
   {
+    question: "Can I ask the AI questions about my invoices?",
+    answer:
+      "Yes. After you log in, click the chat button at the bottom-right of any page and ask things like “Which invoices are overdue?” or “How much does Nova Studio owe me?”. The assistant answers only from your own invoice data.",
+  },
+  {
     question: "Can other information be added to an invoice?",
     answer:
       "Yes! You can add notes, payment terms, due dates and tax per line item for better clarity and record keeping.",
