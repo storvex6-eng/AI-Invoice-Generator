@@ -37,6 +37,8 @@ app.get('/api/health', async (req, res) => {
       MONGODB_URI: Boolean(process.env.MONGODB_URI),
       JWT_SECRET: Boolean(process.env.JWT_SECRET),
       GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+      SMTP_USER: Boolean(process.env.SMTP_USER),
+      SMTP_PASS: Boolean(process.env.SMTP_PASS),
     },
   });
 });

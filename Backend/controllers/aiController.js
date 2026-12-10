@@ -266,6 +266,34 @@ The signature MUST use ${companyName}.
   }
 };
 
+// Turn SMTP failures into a message the user can act on.
+const describeMailError = (error) => {
+  if (error.code === "SMTP_NOT_CONFIGURED") {
+    return {
+      status: 503,
+      message:
+        "Email sending isn't set up on the server. Add SMTP_USER and SMTP_PASS to the environment variables (in Vercel: Settings → Environment Variables) and redeploy.",
+    };
+  }
+  if (error.code === "EAUTH" || error.responseCode === 535 || error.responseCode === 534) {
+    return {
+      status: 502,
+      message:
+        "The email server rejected the login. For Gmail, SMTP_PASS must be a 16-character App Password (myaccount.google.com/apppasswords), not your normal password, and SMTP_USER must be the same Gmail address.",
+    };
+  }
+  if (["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS", "ECONNREFUSED"].includes(error.code)) {
+    return {
+      status: 502,
+      message: "Could not connect to the email server. Check SMTP_HOST and SMTP_PORT.",
+    };
+  }
+  if (error.code === "EENVELOPE") {
+    return { status: 400, message: `The email address was rejected: ${error.message}` };
+  }
+  return { status: 500, message: `Failed to send reminder email: ${error.message}` };
+};
+
 // SEND REMINDER EMAIL TO THE CLIENT
 // The recipient is always the client email stored on the invoice, never one
 // sent by the browser, so this endpoint can't be used to email arbitrary people.
@@ -318,10 +346,8 @@ const sendReminderEmail = async (req, res) => {
     return res.status(200).json({ message: `Reminder sent to ${to}`, to });
   } catch (error) {
     console.error("Send reminder error:", error);
-    return res.status(500).json({
-      message: "Failed to send reminder email",
-      details: error.message,
-    });
+    const { status, message } = describeMailError(error);
+    return res.status(status).json({ message, details: error.message });
   }
 };
 
