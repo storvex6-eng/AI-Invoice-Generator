@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import ProfileDropdown from "./ProfileDropdown";
 import Logo from "../ui/Logo";
+import InvoiceChat from "../chat/InvoiceChat";
 import { NAVIGATION_MENU } from "../../utils/data";
 
 // Work out which menu item matches the current URL.
@@ -145,6 +146,8 @@ const DashboardLayout = ({ children }) => {
           <div className="max-w-7xl mx-auto w-full">{children}</div>
         </main>
       </div>
+
+      <InvoiceChat />
     </div>
   );
 };

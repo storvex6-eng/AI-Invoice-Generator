@@ -351,6 +351,92 @@ const sendReminderEmail = async (req, res) => {
   }
 };
 
+// CHAT ABOUT THE LOGGED-IN USER'S INVOICES
+const CHAT_MAX_MESSAGE = 1000;
+const CHAT_MAX_TURNS = 6;
+const CHAT_MAX_INVOICES = 200;
+
+const toDay = (date) => (date ? new Date(date).toISOString().slice(0, 10) : "none");
+
+const chatAboutInvoices = async (req, res) => {
+  const { message, history } = req.body;
+
+  if (typeof message !== "string" || !message.trim()) {
+    return res.status(400).json({ message: "Message is required" });
+  }
+  if (message.length > CHAT_MAX_MESSAGE) {
+    return res
+      .status(400)
+      .json({ message: `Message must be ${CHAT_MAX_MESSAGE} characters or fewer` });
+  }
+
+  try {
+    const invoices = await Invoice.find({ user: req.user._id })
+      .sort({ createdAt: -1 })
+      .limit(CHAT_MAX_INVOICES)
+      .select("invoiceNumber billTo.clientName total status invoiceDate dueDate")
+      .lean();
+
+    const summary = invoices.length
+      ? invoices
+          .map(
+            (inv) =>
+              `${inv.invoiceNumber || "N/A"} | ${inv.billTo?.clientName || "Unknown"} | ${Number(
+                inv.total || 0
+              ).toFixed(2)} | ${inv.status || "UnPaid"} | ${toDay(inv.invoiceDate)} | ${toDay(
+                inv.dueDate
+              )}`
+          )
+          .join("\n")
+      : "(no invoices)";
+
+    const systemPrompt = `You are an assistant inside an invoicing app. You answer questions about the user's own invoices.
+Today's date: ${toDay(new Date())}
+
+The user's invoices (newest first, up to ${CHAT_MAX_INVOICES}), one per line:
+invoice number | client | total | status | issue date | due date
+${summary}
+
+Rules:
+- Answer only from this data. Never invent numbers, invoices or clients.
+- If the data doesn't contain the answer, say so.
+- An unpaid invoice whose due date is before today is overdue.
+- Keep it short.`;
+
+    // Previous turns from the browser: only the last few, only text, only valid roles.
+    const contents = (Array.isArray(history) ? history : [])
+      .slice(-CHAT_MAX_TURNS)
+      .filter(
+        (turn) =>
+          turn &&
+          (turn.role === "user" || turn.role === "assistant") &&
+          typeof turn.content === "string" &&
+          turn.content.trim()
+      )
+      .map((turn) => ({
+        role: turn.role === "assistant" ? "model" : "user",
+        parts: [{ text: turn.content.slice(0, CHAT_MAX_MESSAGE) }],
+      }));
+
+    // Gemini expects the conversation to start with a user turn.
+    while (contents.length && contents[0].role !== "user") contents.shift();
+    contents.push({ role: "user", parts: [{ text: message.trim() }] });
+
+    const result = await getModel().generateContent({
+      systemInstruction: { role: "system", parts: [{ text: systemPrompt }] },
+      contents,
+    });
+
+    const reply = result.response.text().trim();
+    return res.status(200).json({ reply });
+  } catch (error) {
+    console.error("AI chat error:", error);
+    return res
+      .status(500)
+      .json({ message: "Sorry, the assistant couldn't answer right now. Please try again." });
+  }
+};
+
 // DASHBOARD SUMMARY AND AI INSIGHTS
 const getDashboardSummary = async (req, res) => {
   try {
@@ -432,5 +518,6 @@ module.exports = {
   parseInvoiceFromText,
   generateReminderEmail,
   sendReminderEmail,
+  chatAboutInvoices,
   getDashboardSummary,
 };
