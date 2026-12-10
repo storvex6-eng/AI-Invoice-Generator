@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/db');
+const { getDbError } = require('./config/db');
 
 const authRoutes = require('./routes/authRoutes');
 const invoiceRoutes = require('./routes/invoiceRoutes');
@@ -24,17 +25,35 @@ connectDB();
 // Middleware
 app.use(express.json({ limit: '1mb' }));
 
+// Health check: also reports whether the database is reachable and why not.
+// Open /api/health in a browser to diagnose deployment problems.
+app.get('/api/health', async (req, res) => {
+  const conn = await connectDB();
+  res.status(conn ? 200 : 503).json({
+    status: conn ? 'ok' : 'error',
+    database: conn ? 'connected' : 'disconnected',
+    ...(conn ? {} : { reason: getDbError() }),
+    env: {
+      MONGODB_URI: Boolean(process.env.MONGODB_URI),
+      JWT_SECRET: Boolean(process.env.JWT_SECRET),
+      GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+    },
+  });
+});
+
 // Make sure the database is connected before handling API requests
 app.use(async (req, res, next) => {
   const conn = await connectDB();
   if (!conn) {
-    return res.status(503).json({ message: 'Database unavailable. Please try again shortly.' });
+    return res.status(503).json({
+      message: `Database unavailable: ${getDbError() || 'please try again shortly.'}`,
+    });
+  }
+  if (!process.env.JWT_SECRET) {
+    return res.status(500).json({ message: 'JWT_SECRET is not set on the server.' });
   }
   next();
 });
-
-// Health check
-app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
 // Routes
 app.use('/api/auth', authRoutes);
