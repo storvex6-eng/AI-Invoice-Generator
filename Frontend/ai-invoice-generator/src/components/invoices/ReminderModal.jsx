@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Loader2, Mail } from "lucide-react";
+import { Check, Copy, Loader2, Mail, Send } from "lucide-react";
 import toast from "react-hot-toast";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
@@ -10,7 +10,9 @@ import { getErrorMessage } from "../../utils/helper";
 
 const ReminderModal = ({ isOpen, onClose, invoiceId }) => {
   const [reminderText, setReminderText] = useState("");
+  const [recipientEmail, setRecipientEmail] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isSending, setIsSending] = useState(false);
   const [hasCopied, setHasCopied] = useState(false);
 
   // Keep the latest onClose without re-running the fetch effect whenever the
@@ -28,9 +30,12 @@ const ReminderModal = ({ isOpen, onClose, invoiceId }) => {
     const generateReminder = async () => {
       setIsLoading(true);
       setReminderText("");
+      setRecipientEmail("");
       try {
         const response = await axiosInstance.post(API_PATHS.AI.GENERATE_REMINDER, { invoiceId });
-        if (!cancelled) setReminderText(response.data?.reminderText || "");
+        if (cancelled) return;
+        setReminderText(response.data?.reminderText || "");
+        setRecipientEmail(response.data?.recipientEmail || "");
       } catch (error) {
         if (cancelled) return;
         console.error("AI reminder error", error);
@@ -58,6 +63,25 @@ const ReminderModal = ({ isOpen, onClose, invoiceId }) => {
     }
   };
 
+  const handleSend = async () => {
+    setIsSending(true);
+    try {
+      const response = await axiosInstance.post(API_PATHS.AI.SEND_REMINDER, {
+        invoiceId,
+        reminderText,
+      });
+      toast.success(response.data?.message || "Reminder sent!");
+      onClose();
+    } catch (error) {
+      console.error("Send reminder error", error);
+      toast.error(getErrorMessage(error, "Failed to send reminder."));
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const canSend = Boolean(recipientEmail) && Boolean(reminderText.trim());
+
   return (
     <Modal
       isOpen={isOpen}
@@ -66,15 +90,25 @@ const ReminderModal = ({ isOpen, onClose, invoiceId }) => {
       icon={Mail}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={isSending}>
             Close
           </Button>
           <Button
+            variant="secondary"
             onClick={handleCopyToClipboard}
             icon={hasCopied ? Check : Copy}
             disabled={isLoading || !reminderText}
           >
             {hasCopied ? "Copied!" : "Copy Text"}
+          </Button>
+          <Button
+            onClick={handleSend}
+            icon={Send}
+            isLoading={isSending}
+            disabled={isLoading || !canSend}
+            title={recipientEmail ? undefined : "This invoice has no client email"}
+          >
+            {isSending ? "Sending..." : "Send Email"}
           </Button>
         </>
       }
@@ -85,7 +119,26 @@ const ReminderModal = ({ isOpen, onClose, invoiceId }) => {
           Writing your reminder...
         </div>
       ) : (
-        <TextareaField name="reminderText" value={reminderText} readOnly rows={12} />
+        <div className="space-y-3">
+          {recipientEmail ? (
+            <p className="text-sm text-slate-600">
+              To: <span className="font-medium text-slate-900">{recipientEmail}</span>
+            </p>
+          ) : (
+            <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              This invoice has no client email. Edit the invoice and add one to send the
+              reminder directly.
+            </p>
+          )}
+          <TextareaField
+            name="reminderText"
+            value={reminderText}
+            onChange={(e) => setReminderText(e.target.value)}
+            disabled={isSending}
+            rows={12}
+          />
+          <p className="text-xs text-slate-500">You can edit the email before sending.</p>
+        </div>
       )}
     </Modal>
   );

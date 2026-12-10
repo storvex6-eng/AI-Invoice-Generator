@@ -22,6 +22,7 @@ export const API_PATHS = {
   AI: {
     PARSE_INVOICE_TEXT: "/api/ai/parse-text",
     GENERATE_REMINDER: "/api/ai/generate-reminder",
+    SEND_REMINDER: "/api/ai/send-reminder",
     GET_DASHBOARD_SUMMARY: "/api/ai/dashboard-summary",
   },
 };

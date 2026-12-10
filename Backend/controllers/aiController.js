@@ -1,6 +1,9 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const mongoose = require("mongoose");
 const Invoice = require("../models/Invoice");
+const { sendMail } = require("../config/mailer");
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // The model can be changed from .env (GEMINI_MODEL) without touching code.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
@@ -250,6 +253,7 @@ The signature MUST use ${companyName}.
 
     return res.status(200).json({
       reminderText,
+      recipientEmail: invoice.billTo?.email || "",
     });
 
   } catch (error) {
@@ -257,6 +261,65 @@ The signature MUST use ${companyName}.
 
     return res.status(500).json({
       message: "Failed to generate reminder email",
+      details: error.message,
+    });
+  }
+};
+
+// SEND REMINDER EMAIL TO THE CLIENT
+// The recipient is always the client email stored on the invoice, never one
+// sent by the browser, so this endpoint can't be used to email arbitrary people.
+const sendReminderEmail = async (req, res) => {
+  const { invoiceId, reminderText } = req.body;
+
+  if (!invoiceId || typeof reminderText !== "string" || !reminderText.trim()) {
+    return res.status(400).json({ message: "Invoice ID and reminder text are required" });
+  }
+
+  try {
+    if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
+      return res.status(404).json({ message: "Invoice not found" });
+    }
+
+    const invoice = await Invoice.findOne({ _id: invoiceId, user: req.user._id });
+    if (!invoice) {
+      return res.status(404).json({ message: "Invoice not found" });
+    }
+
+    const to = (invoice.billTo?.email || "").trim();
+    if (!EMAIL_RE.test(to)) {
+      return res.status(400).json({
+        message: "This invoice has no valid client email. Add one to the invoice first.",
+      });
+    }
+
+    // Pull the "Subject:" line the AI writes at the top out of the body.
+    let subject = `Payment reminder: Invoice ${invoice.invoiceNumber || ""}`.trim();
+    let body = reminderText.trim();
+    const subjectMatch = body.match(/^\**\s*Subject\s*:\s*\**\s*(.+)$/im);
+    if (subjectMatch && subjectMatch.index < 5) {
+      subject = subjectMatch[1].replace(/\*+/g, "").trim() || subject;
+      body = body.slice(subjectMatch.index + subjectMatch[0].length).trim();
+    }
+
+    // Replies go to the business, not to the app's sending account.
+    const replyTo = invoice.billFrom?.email || req.user.email;
+    const senderName = invoice.billFrom?.businessName || req.user.businessName || req.user.name;
+    const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER;
+
+    await sendMail({
+      to,
+      subject,
+      text: body,
+      replyTo: EMAIL_RE.test(replyTo || "") ? replyTo : undefined,
+      from: senderName ? { name: senderName, address: fromAddress } : fromAddress,
+    });
+
+    return res.status(200).json({ message: `Reminder sent to ${to}`, to });
+  } catch (error) {
+    console.error("Send reminder error:", error);
+    return res.status(500).json({
+      message: "Failed to send reminder email",
       details: error.message,
     });
   }
@@ -342,5 +405,6 @@ ${dataSummary}
 module.exports = {
   parseInvoiceFromText,
   generateReminderEmail,
+  sendReminderEmail,
   getDashboardSummary,
 };
