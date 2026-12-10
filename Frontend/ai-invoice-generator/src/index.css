@@ -1,0 +1,55 @@
+@import url('https://fonts.googleapis.com/css2?family=Urbanist:ital,wght@0,100..900;1,100..900&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Urbanist", sans-serif;
+  --breakpoint-3xl: 1920px;
+
+  /* Brand: deep teal. Change these values to re-theme the whole app. */
+  --color-brand-50: #effcf9;
+  --color-brand-100: #c8f5ea;
+  --color-brand-200: #92ead6;
+  --color-brand-300: #55d8bf;
+  --color-brand-400: #26bea6;
+  --color-brand-500: #0ea28d;
+  --color-brand-600: #088273;
+  --color-brand-700: #0b685e;
+  --color-brand-800: #0e534c;
+  --color-brand-900: #10453f;
+  --color-brand-950: #022925;
+
+  /* Accent: warm amber, used sparingly for highlights. */
+  --color-accent-100: #fdf0d5;
+  --color-accent-400: #f6b13d;
+  --color-accent-500: #ef9617;
+  --color-accent-600: #d27510;
+
+  --color-primary: var(--color-brand-700);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-display);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #f6f8f7;
+    color: #1e293b;
+  }
+
+  /* Hide number input spinners so item rows stay compact on mobile */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}

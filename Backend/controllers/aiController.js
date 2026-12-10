@@ -1,0 +1,346 @@
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+const mongoose = require("mongoose");
+const Invoice = require("../models/Invoice");
+
+// The model can be changed from .env (GEMINI_MODEL) without touching code.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+
+let cachedModel = null;
+
+// Create the Gemini client lazily so a missing key returns a clear API error
+// instead of crashing the whole server on startup.
+const getModel = () => {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is missing from .env");
+  }
+
+  if (!cachedModel) {
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    cachedModel = genAI.getGenerativeModel({ model: GEMINI_MODEL });
+  }
+
+  return cachedModel;
+};
+
+// Clean AI JSON responses
+const cleanJSON = (responseText) => {
+  const cleaned = responseText
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    // Fall back to the first {...} block if the model added extra text.
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("AI returned an invalid JSON response");
+    return JSON.parse(match[0]);
+  }
+};
+
+// PARSE INVOICE FROM TEXT
+const parseInvoiceFromText = async (req, res) => {
+  const { text } = req.body;
+
+  if (!text || typeof text !== "string" || !text.trim()) {
+    return res.status(400).json({
+      message: "Text is required",
+    });
+  }
+
+  try {
+    const prompt = `
+You are an expert invoice data extraction AI.
+
+Extract all information from the invoice text below.
+
+Return ONLY valid JSON. Do not include markdown or explanations.
+
+Use exactly this structure:
+
+{
+  "invoiceNumber": "",
+  "invoiceDate": "",
+  "dueDate": "",
+  "paymentTerms": "",
+  "businessName": "",
+  "businessEmail": "",
+  "businessAddress": "",
+  "businessPhone": "",
+  "clientName": "",
+  "email": "",
+  "address": "",
+  "phone": "",
+  "items": [
+    {
+      "name": "",
+      "quantity": 1,
+      "unitPrice": 0,
+      "taxPercent": 0
+    }
+  ],
+  "notes": ""
+}
+
+EXTRACTION RULES:
+
+1. Extract business information from Bill From.
+2. Extract client information from Bill To.
+3. Extract every invoice item.
+4. Extract exact quantity, unit price and tax percentage.
+5. Do not confuse tax percentage with tax amount.
+6. If tax is unavailable, use 0.
+7. Convert quantity, unitPrice and taxPercent into numbers.
+8. Extract invoice number and payment terms.
+9. Return dates in YYYY-MM-DD format whenever possible.
+10. Do not invent missing information.
+11. Use empty strings for missing text fields.
+12. Use an empty array if no items are provided.
+13. Preserve exact business and client names.
+14. Do not calculate totals. The application calculates totals.
+
+INVOICE TEXT:
+${text}
+`;
+
+    const result = await getModel().generateContent(prompt);
+    const responseText = result.response.text();
+
+    const parsedData = cleanJSON(responseText);
+
+    const normalizedData = {
+      invoiceNumber: parsedData.invoiceNumber ?? "",
+      invoiceDate: parsedData.invoiceDate ?? "",
+      dueDate: parsedData.dueDate ?? "",
+      paymentTerms: parsedData.paymentTerms ?? "Net 15",
+
+      businessName: parsedData.businessName ?? "",
+      businessEmail: parsedData.businessEmail ?? "",
+      businessAddress: parsedData.businessAddress ?? "",
+      businessPhone: parsedData.businessPhone ?? "",
+
+      clientName: parsedData.clientName ?? "",
+      email: parsedData.email ?? "",
+      address: parsedData.address ?? "",
+      phone: parsedData.phone ?? "",
+
+      items: Array.isArray(parsedData.items)
+        ? parsedData.items.map((item) => ({
+            name: item.name ?? "",
+            quantity: Number(item.quantity ?? 1),
+            unitPrice: Number(item.unitPrice ?? item.price ?? 0),
+            taxPercent: Number(item.taxPercent ?? 0),
+          }))
+        : [],
+
+      notes: parsedData.notes ?? "",
+    };
+
+    return res.status(200).json(normalizedData);
+  } catch (error) {
+    console.error("AI invoice parsing error:", error);
+
+    return res.status(500).json({
+      message: "Failed to parse invoice",
+      details: error.message,
+    });
+  }
+};
+
+// GENERATE REMINDER EMAIL
+const generateReminderEmail = async (req, res) => {
+  const { invoiceId } = req.body;
+
+  if (!invoiceId) {
+    return res.status(400).json({
+      message: "Invoice ID is required",
+    });
+  }
+
+  try {
+    if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
+      return res.status(404).json({
+        message: "Invoice not found",
+      });
+    }
+
+    // Only allow reminders for the logged-in user's own invoices.
+    const invoice = await Invoice.findOne({
+      _id: invoiceId,
+      user: req.user._id,
+    });
+
+    if (!invoice) {
+      return res.status(404).json({
+        message: "Invoice not found",
+      });
+    }
+
+    // Get actual company information
+    const companyName =
+      invoice.billFrom?.businessName || "Our Company";
+
+    const companyEmail =
+      invoice.billFrom?.email || "";
+
+    const companyPhone =
+      invoice.billFrom?.phone || "";
+
+    const companyAddress =
+      invoice.billFrom?.address || "";
+
+    // Get actual client information
+    const clientName =
+      invoice.billTo?.clientName || "Valued Client";
+
+    const invoiceNumber =
+      invoice.invoiceNumber || "N/A";
+
+    const amount =
+      Number(invoice.total || 0).toFixed(2);
+
+    const dueDate = invoice.dueDate
+      ? new Date(invoice.dueDate).toLocaleDateString()
+      : "";
+
+    const prompt = `
+You are a professional business communication assistant.
+
+Generate a polite, professional invoice payment reminder email.
+
+Use the following REAL invoice information:
+
+COMPANY NAME: ${companyName}
+COMPANY EMAIL: ${companyEmail}
+COMPANY PHONE: ${companyPhone}
+COMPANY ADDRESS: ${companyAddress}
+
+CLIENT NAME: ${clientName}
+INVOICE NUMBER: ${invoiceNumber}
+OUTSTANDING AMOUNT: $${amount} USD
+DUE DATE: ${dueDate || "Not specified"}
+
+IMPORTANT INSTRUCTIONS:
+
+1. Start with "Subject:" followed by a professional email subject.
+2. Address the client using their actual name.
+3. Mention the actual invoice number.
+4. Mention the outstanding amount in USD.
+5. Politely request payment.
+6. Mention the due date only if available.
+7. End the email with "Best regards,".
+8. Sign using the actual company name: ${companyName}.
+9. Include the actual company email and phone if available.
+10. Never write placeholders such as:
+   [Your Name]
+   [Your Company Name]
+   [Your Title]
+   [Your Contact Information]
+11. Never invent company or client information.
+12. Keep the email concise and professional.
+13. Return only the email text.
+
+The signature MUST use ${companyName}.
+`;
+
+    const result = await getModel().generateContent(prompt);
+
+    const reminderText = result.response.text().trim();
+
+    return res.status(200).json({
+      reminderText,
+    });
+
+  } catch (error) {
+    console.error("Reminder generation error:", error);
+
+    return res.status(500).json({
+      message: "Failed to generate reminder email",
+      details: error.message,
+    });
+  }
+};
+
+// DASHBOARD SUMMARY AND AI INSIGHTS
+const getDashboardSummary = async (req, res) => {
+  try {
+    const invoices = await Invoice.find({
+      user: req.user._id,
+    });
+
+    if (invoices.length === 0) {
+      return res.status(200).json({
+        insights: [
+          "No invoice data available to generate insights.",
+        ],
+      });
+    }
+
+    const paidInvoices = invoices.filter(
+      (inv) => inv.status === "Paid"
+    );
+
+    const unpaidInvoices = invoices.filter(
+      (inv) => inv.status !== "Paid"
+    );
+
+    const totalRevenue = paidInvoices.reduce(
+      (acc, inv) => acc + (Number(inv.total) || 0),
+      0
+    );
+
+    const totalOutstanding = unpaidInvoices.reduce(
+      (acc, inv) => acc + (Number(inv.total) || 0),
+      0
+    );
+
+    const dataSummary = `
+Total invoices: ${invoices.length}
+Paid invoices: ${paidInvoices.length}
+Unpaid invoices: ${unpaidInvoices.length}
+Total revenue: ${totalRevenue.toFixed(2)}
+Outstanding amount: ${totalOutstanding.toFixed(2)}
+`;
+
+    const prompt = `
+You are a financial analyst.
+
+Analyze the following invoice data and provide
+2-3 actionable business insights.
+
+Return ONLY valid JSON:
+
+{
+  "insights": ["insight 1", "insight 2"]
+}
+
+DATA:
+${dataSummary}
+`;
+
+    const result = await getModel().generateContent(prompt);
+    const responseText = result.response.text();
+
+    const parsedData = cleanJSON(responseText);
+
+    const insights = Array.isArray(parsedData.insights)
+      ? parsedData.insights.filter((insight) => typeof insight === "string")
+      : [];
+
+    return res.status(200).json({ insights });
+  } catch (error) {
+    console.error("Dashboard AI error:", error);
+
+    return res.status(500).json({
+      message: "Failed to generate dashboard insights",
+      details: error.message,
+    });
+  }
+};
+
+module.exports = {
+  parseInvoiceFromText,
+  generateReminderEmail,
+  getDashboardSummary,
+};
