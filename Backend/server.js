@@ -24,6 +24,15 @@ connectDB();
 // Middleware
 app.use(express.json({ limit: '1mb' }));
 
+// Make sure the database is connected before handling API requests
+app.use(async (req, res, next) => {
+  const conn = await connectDB();
+  if (!conn) {
+    return res.status(503).json({ message: 'Database unavailable. Please try again shortly.' });
+  }
+  next();
+});
+
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
@@ -50,3 +59,5 @@ app.use((err, req, res, next) => {
 // Start Server
 const PORT = process.env.PORT || 8000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+
+module.exports = app;

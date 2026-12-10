@@ -1,5 +1,7 @@
-// Set VITE_API_URL in a .env file to point at a deployed backend.
-export const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+// Locally the API runs on port 8000; in production (Vercel) it is served from
+// the same domain under /api. Set VITE_API_URL to override either.
+export const BASE_URL =
+  import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://localhost:8000" : "");
 
 export const API_PATHS = {
   AUTH: {
