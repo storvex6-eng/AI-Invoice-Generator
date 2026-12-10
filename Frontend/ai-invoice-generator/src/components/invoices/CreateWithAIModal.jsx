@@ -8,15 +8,7 @@ import TextareaField from "../ui/TextareaField";
 import axiosInstance from "../../utils/axiosInstance";
 import { API_PATHS } from "../../utils/apiPaths";
 import { getErrorMessage } from "../../utils/helper";
-import useSpeechRecognition from "../../hooks/useSpeechRecognition";
-
-const VOICE_LANGUAGES = [
-  { value: "en-US", label: "English (US)" },
-  { value: "en-GB", label: "English (UK)" },
-  { value: "en-IN", label: "English (India)" },
-  { value: "bn-BD", label: "বাংলা (Bangla)" },
-  { value: "hi-IN", label: "हिन्दी (Hindi)" },
-];
+import useSpeechRecognition, { VOICE_LANGUAGES } from "../../hooks/useSpeechRecognition";
 
 const CreateWithAIModal = ({ isOpen, onClose }) => {
   const [text, setText] = useState("");
